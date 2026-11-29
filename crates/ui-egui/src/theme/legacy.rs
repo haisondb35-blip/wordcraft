@@ -343,6 +343,11 @@ pub struct Tokens {
 }
 
 impl Tokens {
+    /// The tokens for the context's current light or dark visuals (the AI Assistant pane reads them).
+    pub fn get(ctx: &egui::Context) -> Tokens {
+        if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() }
+    }
+
     pub fn light() -> Self {
         Tokens {
             dark: false,
