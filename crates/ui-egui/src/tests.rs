@@ -1857,6 +1857,26 @@ fn a_direct_close_keeps_unsaved_changes_unless_forced() {
     assert!(!a.has_document() && !a.quit_requested);
 }
 
+/// A direct programmatic `ui.quit` never opens the Save prompt either: it refuses unsaved
+/// work unless `force` is true (#8793).
+#[test]
+fn a_direct_quit_keeps_unsaved_changes_unless_forced() {
+    let mut a = typed();
+    for params in [json!({}), json!({"force": "yes"}), json!({"force": 1})] {
+        let e = a.execute("ui.quit", params.clone()).unwrap_err();
+        assert!(e.contains("unsaved") && e.contains("force"), "{params}: {e}");
+        assert!(a.has_document() && !a.quit_requested && prompt(&a).is_none() && a.closing.is_none(), "{params}");
+    }
+    let r = a.execute("ui.quit", json!({"force": true})).unwrap();
+    assert_eq!(r, json!({"quit": true}));
+    assert!(a.quit_requested && prompt(&a).is_none());
+
+    let mut clean = app();
+    let r = clean.execute("ui.quit", json!({})).unwrap();
+    assert_eq!(r, json!({"quit": true}));
+    assert!(clean.quit_requested);
+}
+
 /// The window's close button quit at once; now it asks (the host cancels the close on false).
 #[test]
 fn window_close_asks_first() {
@@ -2436,6 +2456,36 @@ fn clicks_on_ribbon_and_status_bar_chrome_keep_typing_in_the_document() {
     h.step();
     assert!(!h.state().canvas.focused(&h.ctx), "the font size box keeps focus while edited");
     assert_eq!(body_text(h.state()), before, "typing went into the font size box, not the page");
+}
+
+/// #7757: Windows draws its system text I-beam in white over the app's surface, so the ribbon's font
+/// fields looked cursorless there. Like the page, the font size box must ask for craft's painted
+/// I-beam on a native Windows shell; other shells keep the system text cursor.
+#[test]
+fn the_ribbon_font_size_box_shows_a_painted_ibeam_on_windows() {
+    use craft::host::target::{Os, Runtime};
+    use egui::accesskit::Role;
+
+    let mut h = harness(app());
+    h.run_steps(4);
+    let size =
+        h.get_all_by_role(Role::TextInput).find(|n| n.value().is_some_and(|v| v.trim().parse::<f64>().is_ok())).expect("the font size box").rect();
+    h.hover_at(size.center());
+    h.step();
+    h.step();
+
+    let env = craft::ui::runtime::env::Env::of_root(&h.ctx);
+    let shell = env.view().shell();
+    if shell.os == Os::Windows && shell.runtime == Runtime::Native {
+        assert!(h.output().platform_output.cursor_image.is_some(), "the font size box asks for the painted I-beam on Windows native");
+        assert_eq!(
+            craft::ui::runtime::cursor::current(&h.ctx),
+            Some(craft::behavior::cursor::Cursor::Painted(craft::behavior::cursor::PaintedCursor::IBeam)),
+            "the font size box asks for the painted I-beam"
+        );
+    } else {
+        assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Text, "other shells keep the text cursor");
+    }
 }
 
 /// #1538: inserting WordArt leaves its text selected, so Delete erased only the text and the
@@ -3221,10 +3271,8 @@ fn autosave_is_blocked_with_a_reason_for_files_it_cannot_keep() {
     assert!(why.contains("notes.md") && why.contains(".docx"), "{why}");
     let err = a.run("file.autosave", json!({"value": true})).unwrap_err();
     assert_eq!(err, why, "scripts are told why");
-    assert!(a.run("file.autosave", json!({"value": false})).is_ok(), "turning it off always works");
-    a.autosave = true;
 
-    // Save As .docx (what the greyed switch offers) lifts the block.
+    // Without an explicit opt-out, saving a supported copy makes it eligible for AutoSave.
     let docx = dir.join("notes.docx");
     a.run("file.saveAs", json!({"path": docx.to_string_lossy()})).unwrap();
     assert_eq!(a.autosave_block(), None);
@@ -3234,6 +3282,18 @@ fn autosave_is_blocked_with_a_reason_for_files_it_cannot_keep() {
     assert!(!a.session.dirty, "AutoSave wrote the .docx");
     assert_eq!(a.run("file.autosave", json!({})).unwrap(), json!({"value": false}), "toggling turns it off");
     assert!(!a.autosaves());
+
+    // Turning it off while blocked is also a user choice. Save As lifts the format block,
+    // but it takes the document switch to enable AutoSave again.
+    let mut opted_out = app();
+    opted_out.run("file.open", json!({"path": md.to_string_lossy()})).unwrap();
+    assert_eq!(opted_out.run("file.autosave", json!({"value": false})).unwrap(), json!({"value": false}));
+    let copy = dir.join("opted-out.docx");
+    opted_out.run("file.saveAs", json!({"path": copy.to_string_lossy()})).unwrap();
+    assert_eq!(opted_out.autosave_block(), None);
+    assert!(!opted_out.autosaves(), "Save As must preserve the explicit opt-out");
+    opted_out.run("file.autosave", json!({"value": true})).unwrap();
+    assert!(opted_out.autosaves(), "the document switch explicitly enables AutoSave");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3314,9 +3374,9 @@ fn the_autosave_switch_refuses_a_document_opened_from_bytes() {
 }
 
 /// AutoSave turned off in one document stays off there when another document turns it on: the
-/// preference is shared, but each document's go-ahead is its own.
+/// preference is shared, but a manual Save must keep the document's switch choice.
 #[test]
-fn autosave_turned_off_stays_off_when_another_document_turns_it_on() {
+fn manual_save_preserves_a_documents_autosave_opt_out() {
     let dir = scratch("autosave-two");
     let (first_path, second_path) = (dir.join("first.docx"), dir.join("second.docx"));
     let mut c = typed();
@@ -3324,8 +3384,7 @@ fn autosave_turned_off_stays_off_when_another_document_turns_it_on() {
     let mut a = typed();
     a.run("file.save", json!({"path": first_path.to_string_lossy()})).unwrap();
     let first = a.session.document_id();
-    let saved = std::fs::read(&first_path).unwrap();
-    assert!(a.autosaves());
+    assert!(a.autosaves(), "saving normally enables the default");
     a.run("file.autosave", json!({"value": false})).unwrap();
     a.run("file.open", json!({"path": second_path.to_string_lossy()})).unwrap();
     assert_ne!(a.session.document_id(), first, "the second file opens beside the first");
@@ -3333,13 +3392,22 @@ fn autosave_turned_off_stays_off_when_another_document_turns_it_on() {
     assert!(a.autosaves());
     a.show_document(first).unwrap();
     assert!(!a.autosaves(), "the first document's switch is still off");
-    a.run("text.insert", json!({"text": "Later "})).unwrap();
+    a.run("text.insert", json!({"text": "Manual save. "})).unwrap();
+    a.run("file.save", json!({})).unwrap();
+    assert!(!a.session.dirty, "manual Save still writes");
+    assert!(!a.autosaves(), "manual Save must not turn the switch back on");
+    let saved = std::fs::read(&first_path).unwrap();
+    a.run("text.insert", json!({"text": "Later edit. "})).unwrap();
     a.autosave_tick(monotonic_ms() + 10_000.0);
     assert!(a.session.dirty);
-    assert_eq!(std::fs::read(&first_path).unwrap(), saved, "the first file is untouched");
-    // Turned back on, it covers the file it was saved to without another save.
+    assert_eq!(std::fs::read(&first_path).unwrap(), saved, "the later edit must not reach the file");
+    // Turned back on, it covers the file it was saved to without another manual save.
     a.run("file.autosave", json!({"value": true})).unwrap();
     assert!(a.autosaves());
+    a.autosave_tick(monotonic_ms() + 20_000.0);
+    assert!(!a.session.dirty);
+    let reloaded = wordcraft_engine::io::open_path(&first_path).unwrap();
+    assert!(reloaded.plain_text(wordcraft_doc::StoryRef::Body).contains("Later edit."));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

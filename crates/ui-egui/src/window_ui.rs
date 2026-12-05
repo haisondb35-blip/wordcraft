@@ -160,6 +160,8 @@ impl WordApp {
             assistant_control: _,
             assistant_open: _,
             assistant: _,
+            #[cfg(test)]
+                font_catalog: _,
             updates_rt: _,
             font_notice_seen: _,
             font_notices: _,
@@ -190,6 +192,7 @@ impl WordApp {
             clipboard_published: _,
             // Per document: the shown document's, swapped with `parked` on a document switch.
             autosave_path: _,
+            autosave_choice: _,
             read_from: _,
             parked: _,
             // Per window.
