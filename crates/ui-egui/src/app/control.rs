@@ -2,6 +2,7 @@ use craft::automation::control::ControlChannel;
 use craft::automation::screenshot::DocumentId;
 use craft::ui::runtime::motion::now;
 use craft::ui::runtime::windows::WindowHost;
+use wordcraft_engine::file_access::{confine, unconfined};
 
 use super::WordApp;
 use crate::control;
@@ -19,8 +20,10 @@ impl WordApp {
     }
 
     /// The control channel's logic phase: finishes captures and input waiters, then, once the
-    /// fonts are warm, runs the queued requests and answers them. brian-local: the same for the
-    /// Claude pane's own channel (`assistant_control`), opened from the assistant it started.
+    /// fonts are warm, runs the queued requests and answers them. The agent link's requests, and
+    /// the screenshots they save, read and write only inside the agent's folders. brian-local: the
+    /// same for the Claude pane's own channel (`assistant_control`), opened from the assistant it
+    /// started; that one is the person's own pane, so it is not confined.
     pub(crate) fn control_logic(&mut self, ctx: &egui::Context) {
         // Open from the start and listed for the other Craft apps (once).
         self.assistant.share(ctx);
@@ -29,7 +32,12 @@ impl WordApp {
         }
         for pane in [false, true] {
             let Some(mut channel) = self.channel_slot(pane).take() else { continue };
-            self.control_logic_on(ctx, &mut channel);
+            if pane {
+                unconfined(|| self.control_logic_on(ctx, &mut channel));
+            } else {
+                let roots = self.agent_roots();
+                confine(roots.as_ref(), || self.control_logic_on(ctx, &mut channel));
+            }
             *self.channel_slot(pane) = Some(channel);
         }
     }
@@ -70,12 +78,33 @@ impl WordApp {
         }
         for pane in [false, true] {
             let Some(mut channel) = self.channel_slot(pane).take() else { continue };
-            let host = WindowHost::of(ctx);
-            let document = self.capture_document();
-            channel.captures.note_pass();
-            let finished = channel.captures.issue(&host, now(), document);
-            channel.finish_captures(finished, &mut |path, bytes| control::write_automation_file(path, bytes));
+            if pane {
+                unconfined(|| self.control_ui_on(ctx, &mut channel));
+            } else {
+                let roots = self.agent_roots();
+                confine(roots.as_ref(), || self.control_ui_on(ctx, &mut channel));
+            }
             *self.channel_slot(pane) = Some(channel);
         }
+    }
+
+    fn control_ui_on(&mut self, ctx: &egui::Context, channel: &mut ControlChannel) {
+        let host = WindowHost::of(ctx);
+        let document = self.capture_document();
+        channel.captures.note_pass();
+        let finished = channel.captures.issue(&host, now(), document);
+        channel.finish_captures(finished, &mut |path, bytes| control::write_automation_file(path, bytes));
+    }
+}
+
+/// The web build has no agent link: nothing is confined.
+#[cfg(target_arch = "wasm32")]
+impl WordApp {
+    pub(crate) fn agent_roots(&self) -> Option<std::sync::Arc<wordcraft_engine::file_access::AutomationRoots>> {
+        None
+    }
+
+    pub(crate) fn frame_roots(&self, _: &egui::Context) -> Option<std::sync::Arc<wordcraft_engine::file_access::AutomationRoots>> {
+        None
     }
 }
