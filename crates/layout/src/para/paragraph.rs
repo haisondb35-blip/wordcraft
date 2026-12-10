@@ -79,6 +79,7 @@ struct Shaped<'a> {
     drop_cap_w: f32,
     maths: Vec<(usize, Arc<crate::math::MathLayout>)>,
     check_boxes: Vec<usize>,
+    text_objects: Vec<usize>,
     enclosures: Vec<(usize, Enclosed)>,
     rubies: Vec<RubyLayout>,
     displays: Vec<(usize, wordcraft_doc::math::MathJc)>,
@@ -106,7 +107,7 @@ fn paragraph_props(p: &Paragraph, env: &ParaEnv) -> ResolvedPara {
     let mut rp = doc.styles.resolve_para_in(&p.props, env.table.map(|t| &t.para));
     // Before Word 2013 layout (compatibility mode 15) a row split across pages divides its cells'
     // text at any line: widow/orphan control doesn't apply in a table (measured in modes 12, 14).
-    if env.table.is_some() && doc.settings.compat_mode < wordcraft_doc::COMPAT_MODE_CURRENT {
+    if env.table.is_some() && doc.settings.effective_compat_mode() < wordcraft_doc::COMPAT_MODE_CURRENT {
         rp.widow_control = false;
     }
     if let Some(spacing) = env.read_line_spacing.filter(|s| s.is_finite() && (1.0..=2.0).contains(s)) {
@@ -201,6 +202,7 @@ impl<'a> Shaped<'a> {
             drop_cap_w: 0.0,
             maths: Vec::new(),
             check_boxes: Vec::new(),
+            text_objects: Vec::new(),
             enclosures: Vec::new(),
             rubies: Vec::new(),
             displays: Vec::new(),
@@ -418,13 +420,18 @@ impl<'a> Shaped<'a> {
             // The line makes room for effects (shadows) around the picture too, and
             // for a rotated one's bounds, as Word does.
             let [el, et, er, eb] = float.effect_extent();
-            let (px, py) = float.line_pad(w * s, h * s, env.doc.settings.compat_mode >= wordcraft_doc::COMPAT_MODE_CURRENT);
+            let (px, py) = float.line_pad(w * s, h * s, env.doc.settings.effective_compat_mode() >= wordcraft_doc::COMPAT_MODE_CURRENT);
             let tall = h * s + et + eb + 2.0 * py;
             // Lowered further than its height, its top stays on the baseline while the line
             // reaches as far down as the lowering (Word, measured: a 6 pt picture lowered 30 pt
             // makes a 30 pt line); `obj_h` is then negative. Word's positions run to 1584 pt.
             let raise = if raise.is_finite() { raise.clamp(-1584.0, 1584.0) } else { 0.0 };
             self.b.clusters.push(slot.cluster(ClKind::Object(k), w * s + el + er + 2.0 * px, (tall + raise, -raise)));
+            if let InlineObject::Shape { kind, story, .. } = o
+                && (*kind == wordcraft_doc::para::ShapeKind::TextBox || story.is_some())
+            {
+                self.text_objects.push(k);
+            }
         } else {
             self.push(slot, ClKind::Object(k), 0.0, 0.0);
         }
@@ -740,7 +747,23 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
     mark_break_opportunities(&mut sh.b.clusters, &bt, &rp);
     let label = list_label(&cx, &mut sh.b, mark_style);
     let joined_cluster_starts = joined_cluster_starts(p, &sh.b.clusters);
-    let Shaped { b, has_page_fields, notes, drop_cap, drop_cap_w, maths, check_boxes, enclosures, rubies, displays, ptabs, left, runs, .. } = sh;
+    let Shaped {
+        b,
+        has_page_fields,
+        notes,
+        drop_cap,
+        drop_cap_w,
+        maths,
+        check_boxes,
+        text_objects,
+        enclosures,
+        rubies,
+        displays,
+        ptabs,
+        left,
+        runs,
+        ..
+    } = sh;
     let mut pl = ParaLayout {
         rp,
         substituted: b.substituted,
@@ -763,6 +786,7 @@ pub fn layout_para(p: &Paragraph, env: &ParaEnv) -> ParaLayout {
         drop_cap_w,
         maths,
         check_boxes,
+        text_objects,
         rubies,
         displays,
         ptabs,
