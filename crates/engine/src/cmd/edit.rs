@@ -228,6 +228,9 @@ fn copy_with(s: &mut Session, whole: Option<&Path>) -> CmdResult {
 pub(crate) fn copy_result(s: &mut Session, f: Fragment, text: String) -> CmdResult {
     let mut d = f.to_document();
     d.styles = s.doc.styles.clone();
+    // The copy's list paragraphs point at the document's list definitions; without them the HTML
+    // and RTF writers see no lists, and other programs get plain paragraphs (#10296).
+    d.numbering = s.doc.numbering.clone();
     if d.media.is_empty() {
         d.media = s.doc.media.clone();
     }
@@ -845,6 +848,7 @@ fn replace(s: &mut Session, v: &Value) -> CmdResult {
     // A match already curled as the replacement would curl it is left as it is (#7307).
     if let Some(f) = results.into_iter().find(|f| f.a == a && f.b == b && !f.keep) {
         super::paste_text(s, &f.rep.unwrap_or_default())?;
+        s.edit_after = Some(crate::Selection { anchor: f.a, focus: s.sel.focus.clone() });
         replaced = 1;
     }
     // Replacement moves through whole-story matches, but Navigation retains its own search
