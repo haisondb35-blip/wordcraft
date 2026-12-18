@@ -1,5 +1,7 @@
 # File-format parity with Microsoft Word
 
+> **Last updated:** 2026-12-15 · DOCX preserves the surviving paragraph mark's formatting change after a tracked join (#10893).
+
 > **2026-12-06 tracked changes update:** WordCraft JSON documents retain the author of tracked cell merges in earlier formatting when their tables are pasted into another document (#9867).
 
 > **2026-11-08:** `wordcraft-cli convert --strict` refuses a PDF or PNG that would draw an empty box for a character or leave out a picture, including those a DOCX names outside the file or not at all (#6005); never fetched.
@@ -335,6 +337,8 @@ For field results, the engine parser treats a backslash in quoted arguments as e
 
 ## PDF figure lookup work
 
+> **Tagged PDF update** · 2026-12-16 · Each text box groups its paragraphs, figures and tables in a standard `Sect` element. The box frame stays decorative. (#7440)
+
 > **Tagged PDF update:** 2026-12-11 · Margin line numbers are artifacts in tagged PDFs. Footnote continuation notices stay in the reading order (#7439).
 
 Floating picture and graphic tags reuse each requested paragraph prefix within one PDF export.
@@ -345,6 +349,8 @@ cover this part of #3614. PDF layout, saved content and format-readiness estimat
 Headless MCP initializes the session region through the CLI's existing locale resolver. Blank documents and plain-text, Markdown and HTML imports use its A4 or Letter paper; files with explicit geometry keep it. Native and DOCX saves and fresh reopens retain the chosen page size. RTF and ODT fallback geometry and default language behavior are unchanged.
 
 ## Revision history
+
+> 2026-12-15 · Accepting a deleted break or rejecting an inserted break keeps the following mark's current formatting, prior formatting and author through DOCX save and reopen. When both marks carry changes, the removed mark's change goes with it (#10893).
 
 > 2026-11-11 · Hardening of import and export on hostile or oversized input, merged: DOC import attaches sections and table-cell overrides through indexes (#5373, #5374); DOCX import looks relationships up by id and refuses parts named like WordCraft's bookkeeping, and DOCX save collects embedded-object relationship ids in a set (#5410, #5411, #5414); LaTeX import parses at most the column cap of a tabular row (#5415); spreadsheet import counts cell characters as they are added and indexes worksheet relationships (#5421, #5424); WOFF2 collections with huge rebuilt directories or a repeated table are refused and font names are cut to 128 characters (#5332, #5333); a TIFF naming its compression twice is refused and PNGs are measured from their chunk headers (#5337, #5459); export refuses links holding characters the writers drop (#5426); PDF export leaves the document's creator out of the author when personal information is removed, while an author set through `PdfOptions.author` is still written (#5452). Apart from that PDF author and font names over 128 characters, valid files open and save as before; readiness unchanged.
 
@@ -552,6 +558,7 @@ Headless MCP initializes the session region through the CLI's existing locale re
 | 2026-10-28 | trivial | Note conversion preserves content with an ordered reference/run walk, #4750; readiness estimates unchanged. |
 | 2026-10-29 | trivial | DOCX comment IDs use ordered paragraph lookup and one durable-ID reservation set; threading and ID rules unchanged |
 | 2026-10-29 | trivial | PDF figure tagging reuses requested paragraph prefixes within each export (#3614); alternative text, decorative roles and drawing/page order stay unchanged; synthetic controls, readiness estimates unchanged. |
+| 2026-12-16 | trivial | Text boxes use the standard PDF section role directly. (#7440) |
 | 2026-12-11 | trivial | Margin line numbers are artifacts in tagged PDFs. Footnote continuation notices stay in the reading order (#7439). |
 | 2026-10-28 | trivial | Built-in heading styles (`heading 1`…`heading 9`) have their outline level when `styles.xml` leaves out `w:outlineLvl`, as in Word: their headings show in the Navigation pane (#4696) |
 | 2026-10-29 | trivial | DOCX: comments.xml is read before footnotes and endnotes, so a comment range inside a note keeps its comment (it was dropped) (#4548) |
