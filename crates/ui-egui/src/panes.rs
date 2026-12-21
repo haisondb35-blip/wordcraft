@@ -104,6 +104,9 @@ impl Pane {
         let mut spec = PaneSpec::new(tl!(self.title()).to_owned(), self.default_state(), float);
         spec.limits = SizeLimits::at_least(vec2(size.pane.least, 0.0));
         spec.edges = PaneEdges::SIDES;
+        // The assistant's conversation scrolls by itself above its input box, so the pane area adds
+        // no scroll of its own (that pushed the box below the pane's bottom edge).
+        spec.collection_body = matches!(self, Pane::Assistant);
         spec
     }
 
@@ -168,7 +171,8 @@ impl Pane {
     }
 }
 
-/// Draws the body of `pane`. The pane area scrolls it, so no body brings a scroll area of its own.
+/// Draws the body of `pane`. The pane area scrolls it, so no body brings a scroll area of its own,
+/// except the assistant's, which scrolls its conversation above its input box.
 fn pane_body(app: &mut WordApp, ui: &mut Ui, pane: Pane) {
     match pane {
         Pane::SmartArtText => crate::dialogs_smart_art::text_pane(app, ui),
