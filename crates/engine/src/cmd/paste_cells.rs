@@ -212,7 +212,12 @@ pub(super) fn paste_over_selection_merging_formatting(s: &mut Session, frag: &Fr
     paste_over_selection_with_formatting(s, frag, CellFormatting::Destination, false)
 }
 
-fn paste_over_selection_with_formatting(s: &mut Session, frag: &Fragment, formatting: CellFormatting, normalize_contrast: bool) -> Result<bool, CmdError> {
+fn paste_over_selection_with_formatting(
+    s: &mut Session,
+    frag: &Fragment,
+    formatting: CellFormatting,
+    normalize_contrast: bool,
+) -> Result<bool, CmdError> {
     let Some((story, table, row, col)) = selected_cells_start(s) else { return Ok(false) };
     if s.doc.settings.track_changes || s.doc.control_at(&s.sel.ordered().0).is_some() {
         return Ok(false);
